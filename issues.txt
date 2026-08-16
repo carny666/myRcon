@@ -1,0 +1,5 @@
+1) Sleeper players, some (one) double reported, me. Logged out.
+
+2) Modify deploy.sh and use the FTP data I put in deploy.env, to deploy to the ftp site.
+
+3) Use the provided 'favicon.ico' on the page.

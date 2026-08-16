@@ -18,6 +18,62 @@ set +a
 
 deploy_target="${DEPLOY_TARGET:-/var/www/api/myRcon}"
 pm2_app_name="${PM2_APP_NAME:-myRcon}"
+ftp_deploy="${FTP_DEPLOY:-false}"
+
+application_files=(index.js package.json package-lock.json README.md config.example.json deploy.env.example favicon.ico)
+
+if [[ "${ftp_deploy,,}" == "true" ]]; then
+    required_ftp_variables=(FTP_HOST FTP_USER FTP_PASSWORD FTP_REMOTE_DIR)
+    for variable_name in "${required_ftp_variables[@]}"; do
+        if [[ -z "${!variable_name:-}" ]]; then
+            echo "Required FTP variable ${variable_name} is not set in ${env_file}." >&2
+            exit 1
+        fi
+    done
+
+    ftp_port="${FTP_PORT:-21}"
+    if [[ ! "${ftp_port}" =~ ^[0-9]+$ ]] || ((ftp_port < 1 || ftp_port > 65535)); then
+        echo "FTP_PORT must be an integer from 1 to 65535." >&2
+        exit 1
+    fi
+
+    curl_ftp_options=(--connect-timeout "${FTP_CONNECT_TIMEOUT:-10}" --max-time "${FTP_TRANSFER_TIMEOUT:-120}")
+    if [[ "${FTP_ACTIVE:-false}" == "true" ]]; then
+        curl_ftp_options+=(--ftp-port -)
+    fi
+
+    if ! command -v curl >/dev/null 2>&1; then
+        echo "Required command not found: curl" >&2
+        exit 1
+    fi
+
+    ftp_source="${FTP_LOCAL_DIR:-${project_dir}}"
+    if [[ ! -d "${ftp_source}" ]]; then
+        echo "FTP_LOCAL_DIR does not exist; using project directory: ${project_dir}" >&2
+        ftp_source="${project_dir}"
+    fi
+
+    staging_dir="$(mktemp -d)"
+    netrc_file="$(mktemp)"
+    trap 'rm -rf "${staging_dir}"; rm -f "${netrc_file}"' EXIT
+    chmod 0600 "${netrc_file}"
+    printf 'machine %s\nlogin %s\npassword %s\n' "${FTP_HOST}" "${FTP_USER}" "${FTP_PASSWORD}" > "${netrc_file}"
+    mkdir -p "${staging_dir}/scripts"
+    for file_name in "${application_files[@]}"; do
+        install -m 0644 "${ftp_source}/${file_name}" "${staging_dir}/${file_name}"
+    done
+    install -m 0755 "${ftp_source}/scripts/start.sh" "${staging_dir}/scripts/start.sh"
+    install -m 0600 "${env_file}" "${staging_dir}/deploy.env"
+
+    while IFS= read -r -d '' local_file; do
+        relative_path="${local_file#${staging_dir}/}"
+        curl --fail --ftp-create-dirs --netrc-file "${netrc_file}" "${curl_ftp_options[@]}" \
+            --upload-file "${local_file}" \
+            "ftp://${FTP_HOST}:${ftp_port}/${FTP_REMOTE_DIR#/}/${relative_path}"
+    done < <(find "${staging_dir}" -type f -print0)
+    echo "FTP deployment complete: ${FTP_HOST}:${FTP_REMOTE_DIR}"
+    exit 0
+fi
 
 if [[ "${deploy_target}" != /* ]]; then
     echo "DEPLOY_TARGET must be an absolute path." >&2
@@ -44,7 +100,6 @@ fi
 
 mkdir -p "${deploy_target}/scripts"
 
-application_files=(index.js package.json package-lock.json README.md config.example.json deploy.env.example)
 for file_name in "${application_files[@]}"; do
     install -m 0644 "${project_dir}/${file_name}" "${deploy_target}/${file_name}"
 done

@@ -50,13 +50,13 @@ cp deploy.env.example deploy.env
 chmod 600 deploy.env
 ```
 
-Edit `deploy.env` with the Rust server details. By default, deployment copies the application to `/var/www/api/myRcon` and runs it as the PM2 process `myRcon`. The deployment user must be able to write to the target directory.
+Edit `deploy.env` with the Rust server details. By default, deployment copies the application to `/var/www/api/myRcon` and runs it as the PM2 process `myRcon`. Set `FTP_DEPLOY=true` to upload through FTP instead; this requires `curl`.
 
 ```bash
 ./scripts/deploy.sh
 ```
 
-`deploy.sh` loads the environment, copies the application and a mode-`600` deployment environment to `DEPLOY_TARGET`, and installs locked production dependencies there with `npm ci --omit=dev`. It stops and removes the existing `PM2_APP_NAME` process, starts the deployed `scripts/start.sh` with PM2, saves the PM2 process list, and opens `DEPLOY_URL` in the desktop browser.
+`deploy.sh` loads the environment and includes the application files, favicon, and private deployment environment. Local mode installs locked production dependencies in `DEPLOY_TARGET` and restarts `PM2_APP_NAME`. FTP mode uploads those files to `FTP_REMOTE_DIR` and leaves process startup to the remote host.
 
 Configuration options for the scripts:
 
@@ -64,6 +64,10 @@ Configuration options for the scripts:
 - `DEPLOY_TARGET=/var/www/api/myRcon` sets the absolute deployment directory in `deploy.env`.
 - `PM2_APP_NAME=myRcon` sets the PM2 process name in `deploy.env`.
 - `DEPLOY_URL=http://localhost:3000` sets the browser URL opened after deployment.
+- `FTP_DEPLOY=true` enables FTP deployment using `FTP_HOST`, `FTP_PORT`, `FTP_USER`, and `FTP_PASSWORD`.
+- `FTP_ACTIVE=true` uses active FTP when the server's passive data ports are unavailable.
+- `FTP_LOCAL_DIR=/path/to/myRcon` optionally selects an upload source; the project directory is used by default.
+- `FTP_REMOTE_DIR=/var/www/api/myRcon` sets the destination path visible to the FTP account.
 - `MYRCON_INSTALL_ONLY=1 ./scripts/deploy.sh` copies and installs without changing PM2.
 - `pm2 logs myRcon` displays deployed application logs.
 

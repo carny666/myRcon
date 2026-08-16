@@ -653,7 +653,7 @@ function parseSleeperListMessage(rawMessage) {
         .map((line) => line.trim())
         .filter(Boolean);
 
-    const sleepers = [];
+    const sleepersById = new Map();
     let reportedCount = null;
 
     for (const line of lines) {
@@ -670,16 +670,17 @@ function parseSleeperListMessage(rawMessage) {
         const playerMatch = line.match(/^(\d{10,})\s*(?::|\s)\s*(.+)$/);
         if (playerMatch) {
             const name = playerMatch[2].trim().replace(/^"|"$/g, '');
-            sleepers.push({
+            sleepersById.set(playerMatch[1].trim(), {
                 id: playerMatch[1].trim(),
                 name
             });
         }
     }
 
+    const sleepers = Array.from(sleepersById.values());
     return {
         sleepers,
-        count: reportedCount === null ? sleepers.length : reportedCount
+        count: sleepers.length > 0 || reportedCount === null ? sleepers.length : reportedCount
     };
 }
 
@@ -1056,12 +1057,17 @@ app.post('/api/rcon/command', (req, res) => {
     }
 });
 
+app.get('/favicon.ico', (_req, res) => {
+    res.sendFile(path.join(__dirname, 'favicon.ico'));
+});
+
 app.get('/', (_req, res) => {
     res.type('html').send(`<!doctype html>
 <html lang="en">
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
     <title>RCON Monitor</title>
     <style>
         :root {
