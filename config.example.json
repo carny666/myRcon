@@ -10,7 +10,9 @@
     "playerListCommand": "players",
     "playerListIdentifier": 9001,
     "playerListPollMs": 10000,
-    "playerListResponseWindowMs": 6000
+    "playerListResponseWindowMs": 6000,
+    "sleeperListCommand": "global.sleepingusers",
+    "sleeperListPollMs": 10000
   },
   "oxide": {
     "queryTimeoutMs": 7000,

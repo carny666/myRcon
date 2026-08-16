@@ -101,6 +101,7 @@ const state = {
     sleeperPlayers: [],
     sleeperPlayerCount: null,
     lastSleeperUpdate: null,
+    plugins: [],
     oxide: {
         groups: [],
         permissions: [],
@@ -221,6 +222,28 @@ function isLikelyCommaListResponse(rawMessage) {
     }
 
     return false;
+}
+
+function parseOxidePluginNames(rawMessage) {
+    const text = String(rawMessage || '').replace(/\r/g, '');
+    if (!/^Listing\s+\d+\s+plugins:/i.test(text.trim())) {
+        return [];
+    }
+
+    const names = [];
+    const seen = new Set();
+    text.split('\n').forEach((line) => {
+        const quoted = line.match(/^\s*\d+[.)]?\s+["']([^"']+)["']/);
+        const unquoted = line.match(/^\s*\d+[.)]?\s+(.+?)(?:\s+-\s+(?:Unloaded|Failed\b.*))?$/i);
+        const name = String(quoted ? quoted[1] : (unquoted ? unquoted[1] : '')).trim();
+        const key = name.toLowerCase();
+        if (name && !seen.has(key)) {
+            seen.add(key);
+            names.push(name);
+        }
+    });
+
+    return names;
 }
 
 function runRconQuery(command, timeoutMs = oxideQueryTimeoutMs) {
@@ -472,15 +495,6 @@ function isLikelyPlayerListFromActiveRequest(rawMessage, parsedPlayerList) {
 }
 
 function splitPlayerColumns(line) {
-    if (line.includes('\t')) {
-        return line.split('\t').map((part) => part.trim()).filter(Boolean);
-    }
-
-    const wideSplit = line.split(/\s{2,}/).map((part) => part.trim()).filter(Boolean);
-    if (wideSplit.length > 1) {
-        return wideSplit;
-    }
-
     return line.trim().split(/\s+/).map((part) => part.trim()).filter(Boolean);
 }
 
@@ -540,7 +554,7 @@ function parsePlayerListMessage(rawMessage) {
     const firstLineColumns = splitPlayerColumns(filteredLines[0]);
     const firstLineLooksLikeHeader = firstLineColumns.length > 1 &&
         firstLineColumns.every((value) => /[a-z]/i.test(value)) &&
-        firstLineColumns.some((value) => /name|steam|ping|connected|id/i.test(value));
+        firstLineColumns.some((value) => /name|steam|ping|updt|dist|enId|id/i.test(value));
 
     let rowStartIndex = 0;
     if (firstLineLooksLikeHeader) {
@@ -685,6 +699,15 @@ async function refreshSleeperPlayers() {
     }
 }
 
+async function refreshPluginCatalog() {
+    const raw = await runRconQuery('o.plugins');
+    const pluginNames = parseOxidePluginNames(raw);
+    if (pluginNames.length === 0) {
+        throw new Error('Unexpected o.plugins response');
+    }
+    state.plugins = pluginNames;
+}
+
 rcon.on('connect', () => {
     state.connected = true;
     state.lastError = null;
@@ -693,6 +716,10 @@ rcon.on('connect', () => {
     refreshServerName();
     requestPlayerList();
     refreshSleeperPlayers();
+    refreshPluginCatalog().catch((error) => {
+        const message = error && error.message ? error.message : String(error);
+        addMessage({ type: 'Error', message: `Failed to load plugin list: ${message}` });
+    });
     refreshOxideCatalog().catch((error) => {
         const message = error && error.message ? error.message : String(error);
         state.oxide.lastError = message;
@@ -727,6 +754,10 @@ rcon.on('message', (msg) => {
     const identifier = Number(msg.Identifier ?? msg.identifier ?? 0);
     const rawMessage = msg.Message ?? msg.message ?? '';
     const rawMessageText = toServerMessageText(rawMessage);
+    const pluginNames = parseOxidePluginNames(rawMessageText);
+    if (pluginNames.length > 0) {
+        state.plugins = pluginNames;
+    }
     const isEmptyScheduledPlayerList = /^\s*no\s+players\s+online\b/i.test(rawMessageText) &&
         (identifier === playerListIdentifier || awaitingPlayerListResponse);
     const isScheduledSleeperList = isSleeperListMessage(rawMessageText);
@@ -867,7 +898,8 @@ app.get('/api/rcon', (_req, res) => {
         lastPlayerUpdate: state.lastPlayerUpdate,
         sleeperPlayers: state.sleeperPlayers,
         sleeperPlayerCount: state.sleeperPlayerCount,
-        lastSleeperUpdate: state.lastSleeperUpdate
+        lastSleeperUpdate: state.lastSleeperUpdate,
+        plugins: state.plugins
     });
 });
 
@@ -1053,7 +1085,8 @@ app.get('/', (_req, res) => {
         }
         .card {
             width: 90vw;
-            min-height: 90vh;
+            height: calc(100dvh - 48px);
+            min-height: 0;
             margin: 0 auto;
             background: var(--panel);
             border: 1px solid var(--border);
@@ -1224,6 +1257,20 @@ app.get('/', (_req, res) => {
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
+        }
+        .player-copy {
+            border: 0;
+            background: transparent;
+            padding: 0;
+            color: inherit;
+            font: inherit;
+            text-align: left;
+            cursor: copy;
+        }
+        .player-copy:hover,
+        .player-copy:focus-visible {
+            color: var(--accent);
+            text-decoration: underline;
         }
         .player-actions {
             display: inline-flex;
@@ -1458,7 +1505,7 @@ app.get('/', (_req, res) => {
         }
         .command-bar {
             display: grid;
-            grid-template-columns: 1fr auto;
+            grid-template-columns: minmax(0, 1fr) auto auto;
             gap: 10px;
             padding: 14px 20px;
             border-top: 1px solid var(--border);
@@ -1496,6 +1543,20 @@ app.get('/', (_req, res) => {
         .send-button:disabled {
             opacity: 0.6;
             cursor: not-allowed;
+        }
+        .clear-button {
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: #0e1428;
+            color: var(--muted);
+            font-weight: 700;
+            padding: 10px 14px;
+            cursor: pointer;
+        }
+        .clear-button:hover,
+        .clear-button:focus-visible {
+            border-color: var(--accent);
+            color: var(--text);
         }
         .messages li {
             border-top: 1px solid var(--border);
@@ -1540,8 +1601,16 @@ app.get('/', (_req, res) => {
             100% { opacity: 0; background: #ff3b3b; }
         }
         @media (max-width: 900px) {
+            .card {
+                height: auto;
+                min-height: calc(100dvh - 48px);
+            }
             .layout {
                 grid-template-columns: 1fr;
+            }
+            .messages {
+                flex: none;
+                height: clamp(12rem, 45dvh, 32rem);
             }
             .players-pane {
                 border-left: none;
@@ -1574,6 +1643,9 @@ app.get('/', (_req, res) => {
                     <option value="https://chaoscode.io/">Chaos Code Plugins</option>
                     <option value="https://rust-keiroxcustommaps.com/">Keirox Custom Maps</option>
                 </select>
+                <select id="plugin-links" class="resource-select" aria-label="Installed plugin links" disabled>
+                    <option value="">Run o.plugins to list plugins...</option>
+                </select>
                 <div class="status">
                     <span id="dot" class="dot"></span>
                     <span id="status-text">Disconnected</span>
@@ -1594,6 +1666,7 @@ app.get('/', (_req, res) => {
                         autocomplete="off"
                     />
                     <button id="send-button" class="send-button" type="submit">Send Command</button>
+                    <button id="clear-button" class="clear-button" type="button">Clear</button>
                 </form>
                 <form id="chat-form" class="chat-bar">
                     <input
@@ -1670,7 +1743,6 @@ app.get('/', (_req, res) => {
                 </details>
             </aside>
         </div>
-        <footer class="copyright">Copyright (c) 2023 CARNY666 and OLLAMA. All rights reserved.</footer>
     </section>
 
     <script>
@@ -1682,11 +1754,13 @@ app.get('/', (_req, res) => {
         const commandForm = document.getElementById('command-form');
         const commandInput = document.getElementById('command-input');
         const sendButton = document.getElementById('send-button');
+        const clearButton = document.getElementById('clear-button');
         const chatForm = document.getElementById('chat-form');
         const chatInput = document.getElementById('chat-input');
         const chatSendButton = document.getElementById('chat-send-button');
         const serverTitle = document.getElementById('server-title');
         const resourceLinks = document.getElementById('resource-links');
+        const pluginLinks = document.getElementById('plugin-links');
         const genericCommandList = document.getElementById('generic-command-list');
         const genericCommandNew = document.getElementById('generic-command-new');
         const genericCommandAdd = document.getElementById('generic-command-add');
@@ -1704,7 +1778,6 @@ app.get('/', (_req, res) => {
         const oxideGroupAppend = document.getElementById('oxide-group-append');
         const oxideRefresh = document.getElementById('oxide-refresh');
         let selectedType = 'All';
-        const serverAllTabType = '__SERVER_ALL__';
         let latestPlayers = [];
         const commandHistory = [];
         let commandHistoryCursor = null;
@@ -1718,6 +1791,8 @@ app.get('/', (_req, res) => {
         const screenFlash = document.getElementById('screen-flash');
         let lastKnownPlayerCount = null;
         let lastSeenServerMessageKey = null;
+        let awaitingPluginList = false;
+        let installedPlugins = [];
 
         function triggerScreenFlash(kind) {
             if (!screenFlash || (kind !== 'grey' && kind !== 'red')) {
@@ -1779,6 +1854,39 @@ app.get('/', (_req, res) => {
                 .replaceAll('>', '&gt;')
                 .replaceAll('"', '&quot;')
                 .replaceAll("'", '&#39;');
+        }
+
+        function parsePluginNames(value) {
+            const text = String(value || '').replace(/\\r/g, '');
+            const names = [];
+            const seen = new Set();
+
+            text.split('\\n').forEach((line) => {
+                const trimmed = line.trim();
+                if (!trimmed || /^(?:listing\\s+\\d+\\s+|installed\\s+)?plugins?\\s*(?:\\(|:|$)/i.test(trimmed)) {
+                    return;
+                }
+
+                const quoted = trimmed.match(/["']([^"']+)["']/);
+                const numbered = trimmed.match(/^\\s*\\d+[.)]?\\s+(.+?)(?:\\s+v?\\d+(?:\\.\\d+)+.*)?$/i);
+                const name = String(quoted ? quoted[1] : (numbered ? numbered[1] : ''))
+                    .replace(/^[-*]\\s*/, '')
+                    .trim();
+                const key = name.toLowerCase();
+                if (name && !seen.has(key)) {
+                    seen.add(key);
+                    names.push(name);
+                }
+            });
+
+            return names;
+        }
+
+        function renderPluginLinks() {
+            setSelectOptions(pluginLinks, installedPlugins, '', installedPlugins.length
+                ? 'Installed plugins (' + installedPlugins.length + ')...'
+                : 'Run o.plugins to list plugins...');
+            pluginLinks.disabled = installedPlugins.length === 0;
         }
 
         function tryParseJson(value) {
@@ -2049,6 +2157,33 @@ app.get('/', (_req, res) => {
             commandInput.setSelectionRange(end, end);
         }
 
+        async function copyPlayerValue(value) {
+            const text = String(value || '').trim();
+            if (!text) {
+                return;
+            }
+
+            appendToCommandInput(text);
+
+            try {
+                if (navigator.clipboard && window.isSecureContext) {
+                    await navigator.clipboard.writeText(text);
+                    return;
+                }
+
+                const copyInput = document.createElement('textarea');
+                copyInput.value = text;
+                copyInput.style.position = 'fixed';
+                copyInput.style.opacity = '0';
+                document.body.appendChild(copyInput);
+                copyInput.select();
+                document.execCommand('copy');
+                copyInput.remove();
+            } catch (_error) {
+                // The command input still receives the value if clipboard access is denied.
+            }
+        }
+
         async function refreshOxideCatalogUi(useRefreshEndpoint) {
             try {
                 const data = useRefreshEndpoint
@@ -2144,10 +2279,12 @@ app.get('/', (_req, res) => {
                 const nearBottom = messagesList.scrollTop + messagesList.clientHeight >= messagesList.scrollHeight - 20;
                 const messages = data.messages || [];
                 const serverMessages = data.serverMessages || [];
-                const types = Array.from(new Set(messages
-                    .map((item) => item.type || 'Message')
-                    .filter((type) => type !== 'Generic')));
-                const tabs = ['All', 'Server All', ...types];
+                const plugins = Array.isArray(data.plugins) ? data.plugins : [];
+                if (plugins.length > 0 && plugins.join('\\n') !== installedPlugins.join('\\n')) {
+                    installedPlugins = plugins;
+                    renderPluginLinks();
+                }
+                const tabs = ['All', 'Chat'];
 
                 if (!tabs.includes(selectedType)) {
                     selectedType = 'All';
@@ -2155,16 +2292,14 @@ app.get('/', (_req, res) => {
 
                 tabsContainer.innerHTML = tabs.map((type) => {
                     const activeClass = type === selectedType ? 'active' : '';
-                    const tabValue = type === 'Server All' ? serverAllTabType : type;
-                    return '<button type="button" class="tab ' + activeClass + '" data-type="' + escapeHtml(tabValue) + '">' +
+                    return '<button type="button" class="tab ' + activeClass + '" data-type="' + escapeHtml(type) + '">' +
                         escapeHtml(type) + '</button>';
                 }).join('');
 
-                const filteredMessages = selectedType === serverAllTabType
-                    ? serverMessages
-                    : selectedType === 'All'
-                    ? messages
-                    : messages.filter((item) => (item.type || 'Message') === selectedType);
+                const filteredMessages = messages.filter((item) => {
+                    const isChatMessage = (item.type || 'Message') === 'Chat';
+                    return selectedType === 'Chat' ? isChatMessage : !isChatMessage;
+                });
 
                 const visibleMessages = filteredMessages.filter((item) => {
                     const text = item && item.message !== undefined && item.message !== null
@@ -2205,6 +2340,24 @@ app.get('/', (_req, res) => {
                 lastKnownPlayerCount = currentPlayerCount;
 
                 const newServerMessages = getNewServerMessages(serverMessages);
+                newServerMessages.forEach((item) => {
+                    const text = String(item && item.message ? item.message : '');
+                    if (/^o\.plugins\s*=>/i.test(text)) {
+                        const parsed = parsePluginNames(text.replace(/^o\.plugins\s*=>\s*/i, ''));
+                        if (parsed.length > 0) {
+                            installedPlugins = parsed;
+                            renderPluginLinks();
+                        }
+                        awaitingPluginList = false;
+                    } else if (awaitingPluginList && String(item && item.type ? item.type : '') !== 'Command') {
+                        const parsed = parsePluginNames(text);
+                        if (parsed.length > 0) {
+                            installedPlugins = parsed;
+                            renderPluginLinks();
+                            awaitingPluginList = false;
+                        }
+                    }
+                });
                 const hasDeathEvent = newServerMessages.some((item) => {
                     const type = String(item && item.type ? item.type : '');
                     if (type === 'CommandResponse') {
@@ -2224,11 +2377,16 @@ app.get('/', (_req, res) => {
                         const escapedName = escapeHtml(displayName);
                         const escapedId = escapeHtml(displayId);
                         const escapedTarget = escapeHtml(target);
+                        const hasSteamProfile = /^\\d{17}$/.test(displayId);
 
                         return '<li>' +
                             '<div class="player-main">' +
-                                '<span class="player-name" title="' + escapedName + '">' + escapedName + '</span>' +
-                                '<span class="player-id" title="' + escapedId + '">' + (escapedId || 'N/A') + '</span>' +
+                                '<button type="button" class="player-name player-copy" data-copy-player="' + escapedName + '" title="Copy name and add to command">' + escapedName + '</button>' +
+                                (escapedId
+                                    ? (hasSteamProfile
+                                        ? '<a class="player-id player-copy" data-copy-player="' + escapedId + '" href="https://steamcommunity.com/profiles/' + escapedId + '/" target="_blank" rel="noopener noreferrer" title="Open Steam profile, copy ID, and add to command">' + escapedId + '</a>'
+                                        : '<button type="button" class="player-id player-copy" data-copy-player="' + escapedId + '" title="Copy ID and add to command">' + escapedId + '</button>')
+                                    : '<span class="player-id">N/A</span>') +
                             '</div>' +
                             '<span class="player-actions">' +
                                 '<button type="button" class="player-action" data-action="kick" data-player="' + escapedTarget + '">Kick</button>' +
@@ -2247,10 +2405,13 @@ app.get('/', (_req, res) => {
                         const displayId = String(player && player.id ? player.id : 'N/A');
                         const escapedName = escapeHtml(displayName);
                         const escapedId = escapeHtml(displayId);
+                        const hasSteamProfile = /^\\d{17}$/.test(displayId);
 
                         return '<li>' +
-                            '<span class="sleeper-name" title="' + escapedName + '">' + escapedName + '</span>' +
-                            '<span class="sleeper-id" title="' + escapedId + '">' + escapedId + '</span>' +
+                            '<button type="button" class="sleeper-name player-copy" data-copy-player="' + escapedName + '" title="Copy name and add to command">' + escapedName + '</button>' +
+                            (hasSteamProfile
+                                ? '<a class="sleeper-id player-copy" data-copy-player="' + escapedId + '" href="https://steamcommunity.com/profiles/' + escapedId + '/" target="_blank" rel="noopener noreferrer" title="Open Steam profile, copy ID, and add to command">' + escapedId + '</a>'
+                                : '<button type="button" class="sleeper-id player-copy" data-copy-player="' + escapedId + '" title="Copy ID and add to command">' + escapedId + '</button>') +
                         '</li>';
                     }).join('')
                     : '<li class="players-empty">No sleeper players</li>';
@@ -2285,6 +2446,12 @@ app.get('/', (_req, res) => {
         });
 
         playersList.addEventListener('click', async (event) => {
+            const copyTarget = event.target.closest('[data-copy-player]');
+            if (copyTarget) {
+                await copyPlayerValue(copyTarget.getAttribute('data-copy-player'));
+                return;
+            }
+
             const button = event.target.closest('[data-action][data-player]');
             if (!button) {
                 return;
@@ -2311,6 +2478,15 @@ app.get('/', (_req, res) => {
                 button.disabled = false;
                 button.textContent = previousText;
             }
+        });
+
+        sleepersList.addEventListener('click', async (event) => {
+            const copyTarget = event.target.closest('[data-copy-player]');
+            if (!copyTarget) {
+                return;
+            }
+
+            await copyPlayerValue(copyTarget.getAttribute('data-copy-player'));
         });
 
         genericCommandAdd.addEventListener('click', () => {
@@ -2417,6 +2593,22 @@ app.get('/', (_req, res) => {
             }
         });
 
+        pluginLinks.addEventListener('change', () => {
+            const pluginName = pluginLinks.value;
+            if (pluginName) {
+                const url = 'https://umod.org/plugins?query=' + encodeURIComponent(pluginName) + '&page=1&sort=downloads&sortdir=desc';
+                window.open(url, '_blank', 'noopener,noreferrer');
+                pluginLinks.value = '';
+            }
+        });
+
+        clearButton.addEventListener('click', () => {
+            commandInput.value = '';
+            commandHistoryCursor = null;
+            commandDraftBeforeHistory = '';
+            commandInput.focus();
+        });
+
         commandForm.addEventListener('submit', async (event) => {
             event.preventDefault();
             const command = commandInput.value.trim();
@@ -2430,6 +2622,9 @@ app.get('/', (_req, res) => {
 
             try {
                 await sendCommand(command);
+                if (/^o\.plugins(?:\s|$)/i.test(command)) {
+                    awaitingPluginList = true;
+                }
                 addCommandToHistory(command);
                 commandInput.value = '';
                 commandHistoryCursor = null;
@@ -2504,9 +2699,11 @@ app.get('/', (_req, res) => {
         });
 
         loadGenericCommands();
+        renderPluginLinks();
         refresh();
         refreshOxideCatalogUi(false);
         setInterval(refresh, 2000);
+        setInterval(() => refreshOxideCatalogUi(false), 10000);
     </script>
 </body>
 </html>`);
