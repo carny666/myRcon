@@ -1634,6 +1634,7 @@ app.get('/', (_req, res) => {
             <div class="header-actions">
                 <select id="resource-links" class="resource-select" aria-label="Rust administration resources">
                     <option value="">Rust resources...</option>
+                    <option value="https://github.com/carny666/myRcon">myRcon on GitHub</option>
                     <option value="https://www.corrosionhour.com/rust-admin-commands/">Rust Console Commands (Corrosion Hour)</option>
                     <option value="https://oxidemod.org/threads/server-commands-for-rust.6404/">Rust Console Commands (Oxide/Umod)</option>
                     <option value="https://www.gameserverkings.com/knowledge-base/rust/oxide-permissions-101/">Oxide Permissions 101</option>
