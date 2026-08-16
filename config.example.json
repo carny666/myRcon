@@ -1,0 +1,20 @@
+{
+  "web": {
+    "port": 3000
+  },
+  "rcon": {
+    "host": "your-server-host",
+    "port": 28016,
+    "password": "your-rcon-password",
+    "serverStatusCommand": "global.status",
+    "playerListCommand": "players",
+    "playerListIdentifier": 9001,
+    "playerListPollMs": 10000,
+    "playerListResponseWindowMs": 6000
+  },
+  "oxide": {
+    "queryTimeoutMs": 7000,
+    "refreshMs": 60000,
+    "permissionMembersTemplate": "o.show perm {permission}"
+  }
+}
